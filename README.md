@@ -18,11 +18,41 @@ Plain PHP, no Composer, no framework. Using Paymenter? See [paymenter/](paymente
 
 ## Screenshots
 
-| Checkout | Dashboard |
-| :---: | :---: |
-| <img src="docs/screenshots/checkout.png" width="260" alt="Checkout page"> | <img src="docs/screenshots/dashboard.png" width="560" alt="Admin home"> |
+All with demo data. Click an image to see it full size.
 
-More in the [admin guide](docs/admin-guide.md).
+<table>
+<tr>
+<td align="center" valign="top" width="50%"><b>Checkout</b><br><a href="docs/screenshots/checkout.png"><img src="docs/screenshots/checkout.png" width="260" alt="Checkout"></a></td>
+<td align="center" valign="top" width="50%"><b>Service payment page</b><br><a href="docs/screenshots/service-page.png"><img src="docs/screenshots/service-page.png" width="260" alt="Service payment page"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Dashboard</b><br><a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" width="420" alt="Dashboard"></a></td>
+<td align="center" valign="top" width="50%"><b>Dark theme</b><br><a href="docs/screenshots/dashboard-dark.png"><img src="docs/screenshots/dashboard-dark.png" width="420" alt="Dark theme"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Payments</b><br><a href="docs/screenshots/payments.png"><img src="docs/screenshots/payments.png" width="420" alt="Payments"></a></td>
+<td align="center" valign="top" width="50%"><b>Payment details</b><br><a href="docs/screenshots/payment-detail.png"><img src="docs/screenshots/payment-detail.png" width="420" alt="Payment details"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Verification</b><br><a href="docs/screenshots/verification.png"><img src="docs/screenshots/verification.png" width="420" alt="Verification"></a></td>
+<td align="center" valign="top" width="50%"><b>Services</b><br><a href="docs/screenshots/services.png"><img src="docs/screenshots/services.png" width="420" alt="Services"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Developers</b><br><a href="docs/screenshots/developers.png"><img src="docs/screenshots/developers.png" width="420" alt="Developers"></a></td>
+<td align="center" valign="top" width="50%"><b>Settings</b><br><a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="420" alt="Settings"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Owner notifications</b><br><a href="docs/screenshots/notifications.png"><img src="docs/screenshots/notifications.png" width="420" alt="Owner notifications"></a></td>
+<td align="center" valign="top" width="50%"><b>Users and roles</b><br><a href="docs/screenshots/users.png"><img src="docs/screenshots/users.png" width="420" alt="Users and roles"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Staff view</b><br><a href="docs/screenshots/staff-view.png"><img src="docs/screenshots/staff-view.png" width="420" alt="Staff view"></a></td>
+<td align="center" valign="top" width="50%"><b>Activity log</b><br><a href="docs/screenshots/activity.png"><img src="docs/screenshots/activity.png" width="420" alt="Activity log"></a></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%"><b>Sign in</b><br><a href="docs/screenshots/login.png"><img src="docs/screenshots/login.png" width="420" alt="Sign in"></a></td>
+</tr>
+</table>
 
 ## Documentation
 
