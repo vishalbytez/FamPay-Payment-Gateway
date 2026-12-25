@@ -1,17 +1,14 @@
-# FamPay Payment Gateway Logics
+# Gateway logic
 
 This document describes the core logic, architecture, security features, and automated verification mechanism of the UPI Manual gateway for Paymenter.
 
 ## How Auto-Approval Works
-1. Client pays exact paise amount (₹100.02 etc.)
-2. FamPay sends email to your Gmail from no-reply@famapp.in
-3. upi:process-fampay-emails runs every minute via cron
-4. Connects to Gmail via IMAP, finds unread FamPay received-money emails
-5. Parses amount, matches to pending slot by unique_amount
-6. Calls ExtensionHelper::addPayment($invoice->id, null, $amount, 0, $utr) to approve
-7. Payment page polls /upi-manual/invoice-status/{id} every 5 seconds
-8. When status becomes 'paid', page redirects to invoice with ?checkPayment
-9. Paymenter shows "The invoice has been paid" and provisions the service
+1. The customer pays the exact amount, paise included
+2. The UPI provider emails an alert
+3. `upi:process-fampay-emails` runs every minute and reads unread mail from the alert sender
+4. `EmailVerifier` checks From, To and the DKIM result; the time and UTR are checked too
+5. The amount is matched to an open slot and the invoice is paid
+6. The checkout polls `/upi-manual/status/{id}` and shows the paid screen
 
 ## The Paise-Offset Logic
 - **The paise offset IS the payment identifier.** The exact amount (e.g., ₹100.03 vs ₹100.04) distinguishes payments. No manual UTR entry is needed.
@@ -22,6 +19,7 @@ This document describes the core logic, architecture, security features, and aut
 | Feature | Implementation |
 |---------|---------------|
 | **Signed URLs** | `URL::temporarySignedRoute()` (HMAC-SHA256) — cannot be forged or replayed |
+| **Verified alerts** | DKIM, sender, recipient, time and UTR checks |
 | **Zero user input** | No text inputs. Fully automated, no manual buttons |
 | **Paise-offset identification** | Unique amount (₹X.01–₹X.99) identifies each payment |
 | **DB transaction + row locking** | `lockForUpdate()` prevents offset collision under concurrent load |

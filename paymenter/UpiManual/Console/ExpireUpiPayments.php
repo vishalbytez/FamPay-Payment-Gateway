@@ -8,10 +8,10 @@ use Illuminate\Support\Facades\DB;
 /**
  * Artisan command to clean up expired UPI payment sessions.
  *
- * Deletes rows where status='pending' AND expires_at < now().
+ * Marks rows 'expired' where status='pending' AND expires_at < now().
  * This frees paise offsets for reuse by new sessions.
  *
- * IMPORTANT: Only deletes 'pending' rows. Never touches 'pending_verification'
+ * IMPORTANT: Only changes 'pending' rows. Never touches 'pending_verification'
  * rows — those are awaiting manual or auto approval.
  *
  * Recommended: run every minute via crontab.
@@ -31,7 +31,7 @@ class ExpireUpiPayments extends Command
      *
      * @var string
      */
-    protected $description = 'Delete expired pending UPI payment slots to free paise offsets';
+    protected $description = 'Expire old pending UPI payment slots to free paise offsets';
 
     /**
      * Execute the console command.
@@ -41,10 +41,10 @@ class ExpireUpiPayments extends Command
         $count = DB::table('upi_manual_payments')
             ->where('status', 'pending')
             ->where('expires_at', '<', now())
-            ->delete();
+            ->update(['status' => 'expired', 'updated_at' => now()]);
 
         if ($count > 0) {
-            $this->info("Cleaned up {$count} expired UPI payment slot(s).");
+            $this->info("Expired {$count} expired UPI payment slot(s).");
         }
 
         return self::SUCCESS;

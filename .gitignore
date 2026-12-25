@@ -19,3 +19,6 @@ Thumbs.db
 .system_generated/
 .idea/
 .vscode/
+
+# Local settings
+config.php

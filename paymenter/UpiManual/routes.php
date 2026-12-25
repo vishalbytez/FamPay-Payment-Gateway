@@ -27,6 +27,10 @@ Route::middleware(['web', 'signed', 'throttle:3,1'])
     ])
     ->name('upi-manual.submit');
 
+Route::middleware(['web', 'auth'])
+    ->get('/upi-manual/dashboard', \Paymenter\Extensions\Gateways\UpiManual\DashboardController::class)
+    ->name('upi-manual.dashboard');
+
 Route::get('/upi-manual/status/{invoice}', function (\App\Models\Invoice $invoice) {
     return response()->json([
         'status' => $invoice->status,

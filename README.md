@@ -1,141 +1,132 @@
-# UPI Manual / FamPay Payment Gateway for Paymenter
+# FamPay UPI Payment Gateway
 
-A production-ready, zero-transaction-fee UPI payment gateway extension for the [Paymenter](https://paymenter.org) billing panel. Designed for Indian businesses to accept instant UPI payments with **automated background verification** via FamPay notifications and a **modern Razorpay-inspired checkout modal UI**.
+An open-source, self-hosted UPI gateway with no per-transaction fee. Use it from any website, app or bot through a small REST API. Payments are approved automatically from your UPI provider's alert emails.
 
----
+Plain PHP, no Composer, no framework. Using Paymenter? See [paymenter/](paymenter/README.md).
 
-## ✨ Features
+## How it works
 
-- **Razorpay-Grade Checkout Modal**: Centered popup dialog with clean neutral backdrop blur, merchant branding, and crisp typography.
-- **Pure UPI Ecosystem**: Clean official NPCI UPI branding with Google Pay, PhonePe, Paytm, and BHIM badges.
-- **Deep-Link & Fallback QR**: One-tap intent payment (`Pay via UPI App`) on mobile and reliable dual-fallback QR generation on desktop.
-- **Live Reactive Countdown Timer**: 7-minute slot reservation timer powered by Alpine.js and Livewire `@script` directives with clock-skew protection.
-- **Instant Modal Dismissal**: One-click Cross (`✕`) button, Escape key (`Esc`), and backdrop click that cleanly closes both the gateway popup and Paymenter's parent modal.
-- **Animated Success Receipt**: Authentic green animated circular checkmark, transaction summary card, and automatic redirect progress bar.
-- **Session Expired UI**: Clean timeout warning card with refund reassurance notice and a one-tap retry button.
-- **Automated Verification (FamPay IMAP)**: Background cron job reads FamPay payment emails via IMAP and matches the unique paise offset (e.g., ₹149.03) to auto-approve invoices instantly.
-- **Zero API / Platform Fees**: No Razorpay/Cashfree KYC or per-transaction gateway percentage charges required.
+1. Your server asks the gateway to create a payment.
+2. You send the customer to the returned `checkout_url` (QR code, UPI app link, countdown).
+3. The customer pays the exact amount. A few paise are added so each open payment is unique.
+4. The worker reads the alert email, checks it and marks the payment paid.
+5. The gateway calls your webhook, and the checkout sends the customer back to your site.
 
----
+## Requirements
 
-## 📋 Requirements
+- PHP 8.1+ with `pdo_sqlite` (or `pdo_mysql`), `imap`, `iconv` and `openssl`. On PHP 8.4+, `imap` comes from PECL.
+- HTTPS and cron.
+- A UPI account that emails a DKIM-signed alert for each payment (defaults are for FamPay), and an IMAP mailbox with an app password (defaults are for Gmail).
 
-- **Paymenter**: 1.5.8+ (Laravel & Livewire 3 based)
-- **PHP**: 8.1+ with `php-imap` extension installed
-- **Database**: MySQL / MariaDB / PostgreSQL
-- **FamPay & Gmail**: FamPay account sending transaction alert emails to a Gmail account with 2-Step Verification & App Password enabled.
+## Install
 
----
-
-## 🚀 Installation
-
-### 1. Copy Extension Files
-Clone or copy this repository into your Paymenter extensions directory:
-```bash
-cd /var/www/paymenter
-cp -r /path/to/UpiManual extensions/Gateways/UpiManual
-chown -R www-data:www-data extensions/Gateways/UpiManual
+```sh
+git clone https://github.com/vishalbytez/FamPay-Payment-Gateway.git
+cd FamPay-Payment-Gateway
+cp config.example.php config.php   # then fill in the first block
+chmod 600 config.php
 ```
 
-### 2. Install PHP IMAP Extension
-If not already installed on your server:
-```bash
-sudo apt update && sudo apt install php8.3-imap -y
-sudo systemctl restart php8.3-fpm
-```
+`config.php` and `data/` must be readable by the user that runs PHP, and `data/` writable. Run cron as that same user.
 
-### 3. Register Gateway Commands in Paymenter
-Add the background commands to `routes/console.php` in your Paymenter root directory:
-```php
-// UPI Manual / FamPay Gateway Commands
-if (class_exists(\Paymenter\Extensions\Gateways\UpiManual\Console\ProcessFamPayEmails::class)) {
-    app(\Illuminate\Contracts\Console\Kernel::class)->registerCommand(
-        app(\Paymenter\Extensions\Gateways\UpiManual\Console\ProcessFamPayEmails::class)
-    );
-    app(\Illuminate\Contracts\Console\Kernel::class)->registerCommand(
-        app(\Paymenter\Extensions\Gateways\UpiManual\Console\ExpireUpiPayments::class)
-    );
+Point the web server at **`public/` only**. Nginx example:
+
+```nginx
+server {
+    server_name pay.example.com;
+    root /var/www/upi/public;
+    location / { try_files $uri /index.php$is_args$args; }
+    location = /index.php {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
 }
 ```
 
-### 4. Enable Gateway in Admin Panel
-1. Log in to your Paymenter Admin Dashboard.
-2. Navigate to **Admin → Extensions → Gateways**.
-3. Locate **UPI Manual** and click **Create / Enable**.
-4. Configure the settings:
+On Apache, set `public/` as the document root and enable `mod_rewrite`.
 
-| Setting | Description | Example |
-| :--- | :--- | :--- |
-| **UPI ID** | Your receiver VPA / UPI address | `name@fam` or `9876543210@ybl` |
-| **Business Name** | Store name shown on UPI apps & QR note | `SkyRainCloud` |
-| **Session Duration** | QR validity duration in minutes | `7` (Recommended) |
-| **Max Active Sessions Per IP** | Concurrent active pending slots per IP | `2` |
-| **Gmail Address** | Gmail address receiving FamPay notifications | `payments@gmail.com` |
-| **Gmail App Password** | 16-character Google App Password | `xxxx xxxx xxxx xxxx` |
+Add the worker to cron:
 
-> 💡 **How to generate a Gmail App Password:**
-> 1. Open [Google Account Security](https://myaccount.google.com/security).
-> 2. Enable **2-Step Verification**.
-> 3. Search for **App Passwords** → Create one named `Paymenter UPI`.
-> 4. Paste the 16-character code into the gateway configuration.
-
----
-
-### 5. Setup Cron Jobs
-Run crontab on your server to automate payment verification and expired slot cleanup:
-```bash
-crontab -e
-```
-Add the following entries:
 ```cron
-* * * * * cd /var/www/paymenter && php artisan upi:process-fampay-emails >> /var/log/upi-fampay.log 2>&1
-* * * * * cd /var/www/paymenter && php artisan upi:expire-payments >> /dev/null 2>&1
+* * * * * php /var/www/upi/bin/worker.php >> /var/log/upi-gateway.log 2>&1
 ```
 
-### 6. Clear Cache
-Flush compiled views and caches:
-```bash
-cd /var/www/paymenter
-php artisan optimize:clear
-sudo systemctl restart php8.3-fpm
+**Make one small real payment before going live.** Run `php bin/worker.php`; if an alert is refused, it prints why.
+
+## API
+
+Send `Authorization: Bearer <api_key>`. Call it from your server, never from a browser.
+
+### Create a payment
+
+```sh
+curl -X POST https://pay.example.com/api/payments \
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{"amount": 499, "reference": "ORDER-7", "customer": "Asha",
+       "callback_url": "https://shop.example.com/upi-webhook",
+       "return_url": "https://shop.example.com/orders/7"}'
 ```
 
----
+`amount` and `reference` are required. The response:
 
-## 📁 Directory Structure
-
-```
-UpiManual/
-├── Console/
-│   ├── ExpireUpiPayments.php        # Cleans up expired slots (>7 mins)
-│   └── ProcessFamPayEmails.php      # IMAP background auto-approval worker
-├── database/
-│   └── migrations/
-│       └── 2024_01_01_000000_create_upi_manual_payments_table.php
-├── resources/
-│   └── views/
-│       └── pay.blade.php            # Self-contained Razorpay modal UI
-├── routes.php                       # Live invoice payment status endpoint
-├── UpiManual.php                    # Extension definition & gateway logic
-├── UpiManualPayment.php             # Eloquent model for payments
-├── logics.md                        # Technical overview of verification logic
-├── LICENSE                          # MIT License
-└── README.md
+```json
+{"id":"a567…","reference":"ORDER-7","amount":"499.00","pay_amount":"499.01",
+ "status":"pending","utr":null,"expires_at":1798191782,
+ "checkout_url":"https://pay.example.com/pay/a567…"}
 ```
 
----
+Creating the same open reference and amount again returns the same payment.
 
-## 🔒 Security & Verification Logic
+### Check a payment
 
-1. **Unique Paise Offsets**: When an invoice of ₹100 is opened, the gateway reserves a temporary slot with an exact paise offset (e.g. ₹100.01, ₹100.02).
-2. **Deterministic Auto-Approval**: When the customer pays the exact amount, FamPay sends an email notification. The background worker parses the email, extracts the exact amount, identifies the invoice, and automatically marks it as `PAID`.
-3. **No Man-in-the-Middle Risk**: Customers do not enter manual UTRs, preventing fraudulent confirmation attempts.
-4. **Auto-Expiry**: Reserved amounts automatically release after the session duration expires if unpaid.
+`GET /api/payments/{id}` returns the same fields without `checkout_url`. `status` is `pending`, `paid` or `expired`.
 
-For deeper technical details on the architecture and email parsing rules, see [logics.md](logics.md).
+### Webhook
 
----
+A paid payment is POSTed to `callback_url` as `{"event":"payment.paid","payment":{…}}`. Failed deliveries are retried up to 10 times. **Verify the signature** before you deliver anything:
 
-## 📄 License
+```php
+$body = file_get_contents('php://input');
+$time = $_SERVER['HTTP_X_GATEWAY_TIMESTAMP'] ?? '';
+$sig  = $_SERVER['HTTP_X_GATEWAY_SIGNATURE'] ?? '';
+if (abs(time() - (int) $time) > 300 || !hash_equals(hash_hmac('sha256', "$time.$body", $webhookSecret), $sig)) {
+    http_response_code(401);
+    exit;
+}
+```
 
-This project is open-source software licensed under the [MIT License](LICENSE).
+Then check `reference` and `amount` against your order, and handle repeats safely.
+
+## Dashboard
+
+Open `/dashboard` and sign in with any user name and your `dashboard_password`. It shows volume, success rate, transactions, live slots and CSV export.
+
+## Security
+
+- An alert is accepted only if From and To match, your mail server reports a DKIM pass for the provider, the time fits the session and the UTR is new.
+- Anyone with a checkout link can view that payment, so treat the link as private.
+- Keep `config.php` out of git.
+- This depends on the provider's email format. It is not a bank or a licensed payment aggregator; check the rules that apply to your business.
+
+## Tests
+
+```sh
+php tests/run.php
+```
+
+## Layout
+
+```
+public/      web root (API, checkout, dashboard)
+src/         gateway, email checks, mailbox
+views/       checkout and dashboard pages
+bin/         cron worker
+data/        SQLite database
+paymenter/   Paymenter extension (uses the email checks in src/)
+tests/
+```
+
+## License
+
+[MIT](LICENSE)

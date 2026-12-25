@@ -2,11 +2,11 @@
 
 namespace Paymenter\Extensions\Gateways\UpiManual;
 
+use App\Admin\Resources\InvoiceResource;
 use App\Classes\Extension\Gateway;
 use App\Models\Invoice;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Artisan;
 use Paymenter\Extensions\Gateways\UpiManual\UpiManualPayment;
 
@@ -15,15 +15,14 @@ use Paymenter\Extensions\Gateways\UpiManual\UpiManualPayment;
  *
  * Allows clients to pay via UPI with a unique paise-offset amount (₹100.01, ₹100.02 etc.).
  * The paise offset IS the payment identifier — no manual UTR entry needed.
- * Admin verifies payment receipt via FamPay (auto-approved via IMAP) or manually.
+ * Payment receipt is verified by an alert email (auto-approved via IMAP) or manually.
  *
- * Email notifications are sent via a dedicated Gmail SMTP connection configured
+ * Email notifications are sent via a dedicated SMTP connection configured
  * in the gateway's own admin settings, completely independent of Paymenter's mail config.
  *
  * CRITICAL DEPLOYMENT NOTES:
- * - Config is read via $this->config('key'), NOT ExtensionHelper::getConfig()
+ * - Settings and their defaults live in Options.php
  * - pay.blade.php is rendered inside a Livewire modal — no @extends/@section
- * - QR uses api.qrserver.com (Google Charts QR API is broken/blocked)
  * - boot() only registers views and routes — no commands or schedules
  *
  * @see README.md for installation, Gmail setup, and crontab instructions.
@@ -38,64 +37,20 @@ use Paymenter\Extensions\Gateways\UpiManual\UpiManualPayment;
 )]
 class UpiManual extends Gateway
 {
-    /**
-     * Return gateway configuration fields for the admin panel.
-     *
-     * All operational settings are configured here — nothing is hardcoded.
-     * The Gmail credentials are used for both SMTP notifications and IMAP auto-approval.
-     *
-     * @param  array  $values  Current saved values (passed by Paymenter)
-     * @return array
-     */
+    /** Admin settings, built from Options so defaults live in one place. */
     public function getConfig($values = []): array
     {
-        return [
-            [
-                'name'        => 'upi_id',
-                'label'       => 'UPI ID',
-                'type'        => 'text',
-                'required'    => true,
-                'description' => 'Your UPI ID e.g. 9876543210@ybl or name@fam',
-            ],
-            [
-                'name'        => 'business_name',
-                'label'       => 'Business Name',
-                'type'        => 'text',
-                'required'    => true,
-                'default'     => 'SkyRainCloud',
-                'description' => 'Shown in UPI payment note and QR',
-            ],
-            [
-                'name'        => 'session_minutes',
-                'label'       => 'Session Duration (minutes)',
-                'type'        => 'text',
-                'required'    => true,
-                'default'     => '7',
-                'description' => 'How long the QR page is valid. Recommended: 7',
-            ],
-            [
-                'name'        => 'max_slots_per_ip',
-                'label'       => 'Max Active Sessions Per IP',
-                'type'        => 'text',
-                'required'    => true,
-                'default'     => '2',
-                'description' => 'Max concurrent pending slots per IP. Prevents abuse.',
-            ],
-            [
-                'name'        => 'notify_gmail',
-                'label'       => 'Gmail Address',
-                'type'        => 'text',
-                'required'    => true,
-                'description' => 'Gmail where FamPay notifications arrive e.g. you@gmail.com',
-            ],
-            [
-                'name'        => 'gmail_app_password',
-                'label'       => 'Gmail App Password',
-                'type'        => 'password',
-                'required'    => true,
-                'description' => '16-char App Password for Gmail IMAP access. Get from myaccount.google.com → Security → 2-Step Verification → App Passwords. Create one named Paymenter UPI Gateway. Value is hidden after saving.',
-            ],
-        ];
+        $fields = [];
+        foreach (Options::fields() as $name => [$label, $type, $default, $description, $required]) {
+            $fields[] = compact('name', 'label', 'type', 'default', 'description', 'required');
+        }
+
+        return $fields;
+    }
+
+    private function options(): array
+    {
+        return Options::resolve(fn (string $key) => $this->config($key));
     }
 
     /**
@@ -130,11 +85,9 @@ class UpiManual extends Gateway
      */
     public function pay(Invoice $invoice, $total)
     {
-        // Read all config via $this->config() — NOT ExtensionHelper::getConfig()
-        $upiId          = $this->config('upi_id');
-        $sessionMinutes = (int) ($this->config('session_minutes') ?: 7);
-        $maxSlots       = (int) ($this->config('max_slots_per_ip') ?: 2);
-        $bizName        = $this->config('business_name') ?: 'SkyRainCloud';
+        $o = $this->options();
+        $sessionMinutes = $o['session_minutes'];
+        $maxSlots = $o['max_slots_per_ip'];
 
         $base = round((float) $total, 2);
 
@@ -150,16 +103,16 @@ class UpiManual extends Gateway
                 // Invoice amount changed in admin — delete old slot and create fresh one
                 $existingPayment->delete();
             } else {
-                return $this->renderPaymentView($invoice, $existingPayment, $upiId, $sessionMinutes, $bizName);
+                return $this->renderPaymentView($invoice, $existingPayment, $o);
             }
         }
 
-        // 2. Delete expired pending rows for this invoice (free the slot for retry)
-        //    Use delete() not update() — avoids unique constraint issues on retry
+        // 2. Mark expired pending rows for this invoice (free the slot for retry)
+        //    Rows are kept so the dashboard has history
         UpiManualPayment::where('invoice_id', $invoice->id)
             ->where('status', 'pending')
             ->where('expires_at', '<=', now())
-            ->delete();
+            ->update(['status' => 'expired']);
 
         // 3. Per-IP slot exhaustion check — prevents one IP from holding all 99 offsets
         $activeForIp = UpiManualPayment::where('client_ip', request()->ip())
@@ -168,7 +121,7 @@ class UpiManual extends Gateway
             ->count();
 
         if ($activeForIp >= $maxSlots) {
-            return view('upi-manual::pay')
+            return view('upi-manual::pay', ['accent' => $o['accent_color']])
                 ->with('error_page', true)
                 ->with('slot_error', 'Too many active payment sessions from your connection. Please wait for your existing sessions to expire or contact support.');
         }
@@ -176,17 +129,18 @@ class UpiManual extends Gateway
         // 4. Assign a unique paise offset inside a DB transaction with row-level locking
         $payment = DB::transaction(function () use ($invoice, $base, $sessionMinutes) {
             // Lock all active slots for this base amount to prevent concurrent offset collision
-            $takenOffsets = UpiManualPayment::where('base_amount', $base)
+            $takenAmounts = UpiManualPayment::whereBetween('unique_amount', [$base, $base + 0.99])
                 ->whereIn('status', ['pending', 'pending_verification'])
                 ->where('expires_at', '>', now())
                 ->lockForUpdate()
-                ->pluck('paise_offset')
+                ->pluck('unique_amount')
+                ->map(fn ($amount) => (int) round($amount * 100))
                 ->toArray();
 
             // Find the lowest available offset in 1–99
             $offset = null;
             for ($i = 1; $i <= 99; $i++) {
-                if (!in_array($i, $takenOffsets, true)) {
+                if (!in_array((int) round($base * 100) + $i, $takenAmounts, true)) {
                     $offset = $i;
                     break;
                 }
@@ -213,12 +167,12 @@ class UpiManual extends Gateway
 
         // All 99 paise offsets taken for this base amount
         if ($payment === null) {
-            return view('upi-manual::pay')
+            return view('upi-manual::pay', ['accent' => $o['accent_color']])
                 ->with('error_page', true)
                 ->with('slot_error', 'All payment slots for this amount are busy. Please wait a few minutes and try again.');
         }
 
-        return $this->renderPaymentView($invoice, $payment, $upiId, $sessionMinutes, $bizName);
+        return $this->renderPaymentView($invoice, $payment, $o);
     }
 
     /**
@@ -274,7 +228,7 @@ class UpiManual extends Gateway
         session()->forget($sessionKey);
 
         // Do NOT call ExtensionHelper::paymentDone() here — approval happens via
-        // FamPay IMAP auto-check or manual admin action
+        // IMAP auto-check or manual admin action
         $uniqueAmount = number_format((float) $payment->unique_amount, 2, '.', '');
         return back()->with('success', "Thank you! Once we confirm ₹{$uniqueAmount} has arrived, your service will be activated.");
     }
@@ -291,12 +245,13 @@ class UpiManual extends Gateway
      */
     private function sendAdminNotification(Invoice $invoice, UpiManualPayment $payment): void
     {
-        $gmail       = $this->config('notify_gmail');
-        $appPassword = $this->config('gmail_app_password');
-        $bizName     = $this->config('business_name') ?: 'SkyRainCloud';
+        $o           = $this->options();
+        $gmail       = $o['notify_gmail'];
+        $appPassword = $o['gmail_app_password'];
+        $bizName     = $o['business_name'];
 
         if (!$gmail || !$appPassword) {
-            \Log::warning('UPI Manual: notify_gmail or gmail_app_password not configured — skipping email.');
+            \Log::warning('UPI Manual: mailbox address or app password not configured, skipping email.');
             return;
         }
 
@@ -307,7 +262,7 @@ class UpiManual extends Gateway
         $clientName  = str_replace(["\r", "\n"], ' ', strip_tags($invoice->user?->name ?? 'Unknown'));
         $clientEmail = str_replace(["\r", "\n"], ' ', strip_tags($invoice->user?->email ?? 'Unknown'));
 
-        $adminUrl = url("/admin/invoices/{$invoiceId}");
+        $adminUrl = InvoiceResource::getUrl('edit', ['record' => $invoiceId], panel: 'admin');
         $subject  = "[{$bizName}] UPI Payment Claimed | ₹{$uniqueAmount} | INV-{$invoiceId}";
 
         $body = <<<EOT
@@ -319,9 +274,9 @@ Client Email : {$clientEmail}
 Amount in QR : ₹{$uniqueAmount}
 
 VERIFICATION:
-1. Check Gmail for FamPay notification from no-reply@famapp.in
+1. Check your mailbox for an alert from {$o['alert_sender']}
 2. Confirm you received EXACTLY ₹{$uniqueAmount}
-3. The system will auto-approve once the matching FamPay email arrives.
+3. The system will auto-approve once the matching alert email arrives.
 4. Or manually approve at: {$adminUrl}
 
 DO NOT manually approve if amount does not match.
@@ -329,10 +284,11 @@ EOT;
 
         try {
             // Build a dedicated SMTP transport — bypasses Laravel's mail system entirely
+            $port = (int) $o['smtp_port'];
             $transport = new \Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport(
-                'smtp.gmail.com',  // Gmail SMTP host
-                587,               // STARTTLS port
-                false              // false = STARTTLS (port 587), true = implicit TLS (port 465)
+                $o['smtp_host'],
+                $port,
+                $port === 465 // implicit TLS on 465, STARTTLS otherwise
             );
             $transport->setUsername($gmail);
             $transport->setPassword($appPassword);
@@ -355,58 +311,34 @@ EOT;
         }
     }
 
-    /**
-     * Build all payment data and render the pay view.
-     *
-     * The view is rendered inside a Livewire modal — it must NOT use
-     * @extends/@section/@endsection. It's self-contained HTML/CSS/JS.
-     *
-     * @param  \App\Models\Invoice  $invoice
-     * @param  UpiManualPayment     $payment
-     * @param  string               $upiId
-     * @param  int                  $sessionMinutes
-     * @param  string               $bizName
-     * @return \Illuminate\View\View
-     */
-    private function renderPaymentView(
-        Invoice $invoice,
-        UpiManualPayment $payment,
-        string $upiId,
-        int $sessionMinutes,
-        string $bizName
-    ) {
+    /** Build the payment link and render the checkout view. */
+    private function renderPaymentView(Invoice $invoice, UpiManualPayment $payment, array $o)
+    {
         $uniqueAmount = number_format((float) $payment->unique_amount, 2, '.', '');
 
-        // Build UPI deep-link string using configured business name
         $upiString = sprintf(
             'upi://pay?pa=%s&pn=%s&am=%s&cu=INR&tn=%s',
-            $upiId,
-            urlencode($bizName),
+            $o['upi_id'],
+            urlencode($o['business_name']),
             $uniqueAmount,
-            urlencode($bizName . ' INV-' . $invoice->id)
+            urlencode($o['business_name'] . ' INV-' . $invoice->id)
         );
 
-        // QR code via api.qrserver.com (Google Charts QR API is broken/blocked)
-        $qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=' . urlencode($upiString);
-
-        // Signed URL for "I Have Paid" submission (session_minutes + 1 min buffer)
-        $signedSubmitUrl = URL::temporarySignedRoute(
-            'upi-manual.submit',
-            now()->addMinutes($sessionMinutes + 1),
-            ['invoice' => $invoice->id]
-        );
+        $qr = fn (string $template) => str_replace('{data}', rawurlencode($upiString), $template);
 
         return view('upi-manual::pay', [
-            'invoice'           => $invoice,
-            'unique_amount'     => $uniqueAmount,
-            'upi_id'            => $upiId,
-            'biz_name'          => $bizName,
-            'qr_url'            => $qrUrl,
-            'upi_string'        => $upiString,
-            'expires_at'        => $payment->expires_at->toIso8601String(),
-            'expires_ts'        => $payment->expires_at->timestamp,
-            'signed_submit_url' => $signedSubmitUrl,
-            'session_minutes'   => $sessionMinutes,
+            'invoice'         => $invoice,
+            'invoice_url'     => route('invoices.show', $invoice),
+            'unique_amount'   => $uniqueAmount,
+            'upi_id'          => $o['upi_id'],
+            'biz_name'        => $o['business_name'],
+            'logo_url'        => $o['logo_url'],
+            'accent'          => $o['accent_color'],
+            'qr_url'          => $qr($o['qr_url']),
+            'qr_backup_url'   => $qr($o['qr_backup_url']),
+            'upi_string'      => $upiString,
+            'expires_ts'      => $payment->expires_at->timestamp,
+            'session_minutes' => $o['session_minutes'],
         ]);
     }
 
