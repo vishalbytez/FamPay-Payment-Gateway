@@ -10,6 +10,7 @@
 | "no passing DKIM signature" | The log names the domain that did sign. Set `dkim_domain` only if it is really your provider |
 | "it was not addressed to …" | Set the alert recipient to the address in the email's To line |
 | "no open payment has this amount" | The customer paid a different amount or paid too late. Confirm in your UPI app, then mark it paid |
+| No notification arrives | Settings → Send test notification shows the error. Check the worker is running |
 | API returns 401 with a correct key | Your web server is dropping the `Authorization` header |
 | Webhook "no answer" | The address must be reachable from the gateway server |
 | "All payment slots … are busy" | Wait a few minutes; slots free up after expiry |

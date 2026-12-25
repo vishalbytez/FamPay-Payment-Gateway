@@ -25,6 +25,15 @@ return [
     'imap_port'       => 993,
     'qr_url'          => 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={data}',
     'qr_backup_url'   => 'https://quickchart.io/qr?size=300&text={data}',
+    // Owner notifications. All can also be set in the admin panel.
+    'notify_email'      => '',
+    'owner_webhook_url' => '',   // Discord, Slack or your own address
+    'notify_events'     => 'payment.paid,alert.refused,worker.error,security',
+    'smtp_host'         => '',   // blank: Gmail, with the mailbox above
+    'smtp_port'         => 465,
+    'smtp_user'         => '',
+    'smtp_password'     => '',
+    'smtp_from'         => '',
     'db_dsn'          => '',     // blank: SQLite in data/. MySQL: mysql:host=127.0.0.1;dbname=upi
     'db_user'         => '',
     'db_password'     => '',

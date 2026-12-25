@@ -27,6 +27,10 @@ try {
 }
 $gateway->expire();
 $gateway->sendWebhooks();
+if ($error !== '' && $error !== (string) $gateway->setting('worker_last_error')) {
+    UpiGateway\Notifier::queue($gateway, 'worker.error', 'Automatic approval is not working', $error);
+}
+UpiGateway\Notifier::flush($gateway);
 $gateway->setSetting('worker_last_run', (string) time());
 $gateway->setSetting('worker_last_error', $error);
 exit($status);

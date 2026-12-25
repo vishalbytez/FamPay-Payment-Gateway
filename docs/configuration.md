@@ -17,6 +17,8 @@ If you change `webhook_secret`, save the app password again in Settings and upda
 
 The default QR services are third parties that receive the UPI link (UPI ID, amount, reference). Point these at your own service if you do not want that.
 
+Owner notification settings (`notify_email`, `owner_webhook_url`, `notify_events`, `smtp_*`) are described in [notifications](notifications.md).
+
 ## Also editable in the panel
 
 | Key | Default | Meaning |

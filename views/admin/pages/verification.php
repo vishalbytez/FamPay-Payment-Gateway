@@ -7,7 +7,7 @@
                 <dt>Last error</dt><dd><?= e($lastErr ?: 'none') ?></dd>
                 <dt>Mailbox</dt><dd><?= e($config['notify_gmail'] ?: 'not set') ?></dd>
             </dl>
-            <form method="post" action="<?= e($url('/verification/connection')) ?>"><?= $token() ?><button class="btn">Test mailbox connection</button></form>
+            <?php if ($can('developers')): ?><form method="post" action="<?= e($url('/verification/connection')) ?>"><?= $token() ?><button class="btn">Test mailbox connection</button></form><?php endif; ?>
         </div>
     </div>
     <div class="frame">

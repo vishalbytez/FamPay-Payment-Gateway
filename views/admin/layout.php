@@ -1,5 +1,7 @@
 <?php
-$titles = ['home' => 'Home', 'payments' => 'Payments', 'verification' => 'Verification', 'services' => 'Services', 'developers' => 'Developers', 'settings' => 'Settings', 'activity' => 'Activity'];
+$titles = ['home' => 'Home', 'payments' => 'Payments', 'verification' => 'Verification', 'services' => 'Services', 'developers' => 'Developers', 'settings' => 'Settings', 'users' => 'Users', 'activity' => 'Activity', 'account' => 'My account'];
+$needs = ['services' => 'services', 'developers' => 'developers', 'settings' => 'settings', 'users' => 'users', 'activity' => 'activity'];
+$menu = array_filter($titles, fn ($key) => $can($needs[$key] ?? 'view') && ($key !== 'account' || $user['id']), ARRAY_FILTER_USE_KEY);
 $current = $page === 'payment' ? 'payments' : $page;
 $paths = ['home' => ''];
 $accent = $config['accent_color'];
@@ -38,11 +40,12 @@ $table = function (array $rows) use ($url, $badge): void {
     <aside class="side">
         <div class="brand"><?php if ($config['logo_url']): ?><img src="<?= e($config['logo_url']) ?>" alt=""><?php endif; ?><?= e($config['business_name']) ?></div>
         <nav class="nav" aria-label="Sections">
-            <?php foreach ($titles as $key => $title): ?>
+            <?php foreach ($menu as $key => $title): ?>
                 <a href="<?= e($url($key === 'home' ? '' : "/{$key}")) ?>"<?= $key === $current ? ' aria-current="page"' : '' ?>><?= e($title) ?></a>
             <?php endforeach; ?>
         </nav>
         <div class="foot">
+            <div class="faint" style="width: 100%; padding: 0 4px"><?= e($user['id'] ? $user['name'] . ' · ' . ucfirst($user['role']) : 'Owner') ?></div>
             <button type="button" class="btn" id="theme">Theme</button>
             <form method="post" action="<?= e($url('/logout')) ?>"><?= $token() ?><button class="btn">Sign out</button></form>
         </div>

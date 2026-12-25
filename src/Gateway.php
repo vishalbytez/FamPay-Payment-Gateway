@@ -15,6 +15,9 @@ class Gateway
 {
     private PDO $db;
 
+    /** Who is acting, for the activity log. */
+    public string $actor = '';
+
     public function __construct(public readonly array $config)
     {
         $this->db = new PDO($config['db_dsn'], $config['db_user'] ?: null, $config['db_password'] ?: null, [
@@ -51,7 +54,9 @@ class Gateway
         $this->db->exec("CREATE TABLE IF NOT EXISTS services (id {$id}, slug VARCHAR(60) NOT NULL UNIQUE, name VARCHAR(100) NOT NULL, description VARCHAR(500) NOT NULL DEFAULT '', price_paise BIGINT NOT NULL DEFAULT 0, active INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
         $this->db->exec("CREATE TABLE IF NOT EXISTS alert_log (id {$id}, hash CHAR(40) NOT NULL UNIQUE, created_at BIGINT NOT NULL, result VARCHAR(10) NOT NULL, reason VARCHAR(255) NOT NULL DEFAULT '', paise BIGINT NULL, utr VARCHAR(50) NULL, reference VARCHAR(100) NULL)");
         $this->db->exec("CREATE TABLE IF NOT EXISTS webhook_log (id {$id}, payment_id BIGINT NOT NULL, created_at BIGINT NOT NULL, status_code INT NOT NULL, ok INT NOT NULL)");
-        $this->db->exec("CREATE TABLE IF NOT EXISTS audit_log (id {$id}, created_at BIGINT NOT NULL, action VARCHAR(60) NOT NULL, detail VARCHAR(255) NOT NULL DEFAULT '', ip VARCHAR(45) NOT NULL DEFAULT '')");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS audit_log (id {$id}, created_at BIGINT NOT NULL, action VARCHAR(60) NOT NULL, detail VARCHAR(255) NOT NULL DEFAULT '', actor VARCHAR(100) NOT NULL DEFAULT '', ip VARCHAR(45) NOT NULL DEFAULT '')");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS users (id {$id}, name VARCHAR(100) NOT NULL, email VARCHAR(190) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, role VARCHAR(20) NOT NULL, active INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL, login_at BIGINT NULL)");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS notifications (id {$id}, created_at BIGINT NOT NULL, channel VARCHAR(10) NOT NULL, event VARCHAR(30) NOT NULL, title VARCHAR(190) NOT NULL, message VARCHAR(1000) NOT NULL, due BIGINT NULL, tries INT NOT NULL DEFAULT 0, sent_at BIGINT NULL, error VARCHAR(255) NOT NULL DEFAULT '')");
     }
 
     public function all(string $sql, array $args = []): array
@@ -79,7 +84,7 @@ class Gateway
 
     public function audit(string $action, string $detail = '', string $ip = ''): void
     {
-        $this->run('INSERT INTO audit_log (created_at, action, detail, ip) VALUES (?, ?, ?, ?)', [time(), $action, substr($detail, 0, 255), substr($ip, 0, 45)]);
+        $this->run('INSERT INTO audit_log (created_at, action, detail, actor, ip) VALUES (?, ?, ?, ?, ?)', [time(), $action, substr($detail, 0, 255), substr($this->actor, 0, 100), substr($ip, 0, 45)]);
     }
 
     /** Record what happened to an alert email. The same email and outcome is stored once. */
@@ -94,7 +99,20 @@ class Gateway
             if ($e->getCode() !== '23000') {
                 throw $e;
             }
+
+            return; // already seen
         }
+        $recent = $this->one("SELECT id FROM notifications WHERE event = 'alert.refused' AND created_at > ?", [time() - 900]);
+        if ($result === 'refused' && !$recent) {
+            Notifier::queue($this, 'alert.refused', 'A payment alert was refused', "Reason: {$reason}" . ($paise === null ? '' : "\nAmount: " . number_format($paise / 100, 2)));
+        }
+    }
+
+    private function announcePaid(array $p, string $how): array
+    {
+        Notifier::queue($this, 'payment.paid', 'Payment received: ₹' . number_format($p['amount_paise'] / 100, 2), "Reference: {$p['reference']}\nCustomer: " . ($p['customer'] ?: '-') . "\nUTR: " . ($p['utr'] ?: '-') . "\nConfirmed by: {$how}");
+
+        return $p;
     }
 
     public function createApiKey(string $name): string
@@ -153,7 +171,7 @@ class Gateway
             return 'That UTR is already used by another payment.';
         }
 
-        return $done ? $this->find($token) : 'That payment is already paid or does not exist.';
+        return $done ? $this->announcePaid($this->find($token), $this->actor ?: 'admin') : 'That payment is already paid or does not exist.';
     }
 
     public function run(string $sql, array $args = []): \PDOStatement
@@ -250,7 +268,7 @@ class Gateway
             return 'this UTR was already used';
         }
 
-        return $done ? $this->find($payment['token']) : 'the payment was already closed';
+        return $done ? $this->announcePaid($this->find($payment['token']), 'alert email') : 'the payment was already closed';
     }
 
     /** The public shape of a payment, used by the API and webhooks. */
@@ -293,7 +311,7 @@ class Gateway
         $signature = hash_hmac('sha256', "{$time}.{$body}", $this->config['webhook_secret']);
         $context = stream_context_create(['http' => [
             'method' => 'POST',
-            'header' => "Content-Type: application/json\r\nX-Gateway-Timestamp: {$time}\r\nX-Gateway-Signature: {$signature}\r\n",
+            'header' => "Content-Type: application/json\r\nUser-Agent: UpiGateway\r\nX-Gateway-Timestamp: {$time}\r\nX-Gateway-Signature: {$signature}\r\n",
             'content' => $body,
             'timeout' => 10,
             'follow_location' => 0,

@@ -20,7 +20,7 @@
     <div class="frame">
         <header><h2>Actions</h2></header>
         <div class="sheet pad">
-            <?php if ($p['status'] !== 'paid'): ?>
+            <?php if ($p['status'] !== 'paid' && $can('payments.approve')): ?>
                 <p class="faint">Mark as paid only after you see the money in your UPI app.</p>
                 <form class="row" method="post" action="<?= e($action . '/paid') ?>">
                     <?= $token() ?>
@@ -29,12 +29,12 @@
                     <button class="btn btn--accent">Mark as paid</button>
                 </form>
             <?php endif; ?>
-            <?php if ($p['status'] === 'pending'): ?>
+            <?php if ($p['status'] === 'pending' && $can('payments.manage')): ?>
                 <form method="post" action="<?= e($action . '/cancel') ?>" onsubmit="return confirm('Cancel this payment?')"><?= $token() ?><button class="btn">Cancel payment</button></form>
             <?php endif; ?>
-            <?php if ($p['status'] === 'paid' && $p['callback_url']): ?>
+            <?php if ($p['status'] === 'paid' && $p['callback_url'] && $can('webhooks.resend')): ?>
                 <form method="post" action="<?= e($action . '/webhook') ?>"><?= $token() ?><button class="btn">Send webhook again</button></form>
-            <?php elseif ($p['status'] === 'paid'): ?>
+            <?php elseif ($p['status'] === 'paid' && !$p['callback_url']): ?>
                 <p class="faint">Paid. There is no webhook for this payment.</p>
             <?php endif; ?>
         </div>

@@ -15,7 +15,8 @@
         <header><h2><?= e($config['business_name']) ?></h2></header>
         <div class="sheet pad">
             <?php if ($error): ?><div class="flash flash--bad" role="alert"><?= e($error) ?></div><?php endif; ?>
-            <label>Admin password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+            <label>Email (owner: leave blank)<input type="email" name="email" autocomplete="username"></label>
+            <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
             <button class="btn btn--accent">Sign in</button>
         </div>
     </form>

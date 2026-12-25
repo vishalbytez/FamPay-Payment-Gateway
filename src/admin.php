@@ -2,6 +2,7 @@
 
 /** Admin panel. Expects $gateway, $config, $file, $path, $prefix and $method. */
 
+use UpiGateway\Access;
 use UpiGateway\Settings;
 
 $url = fn (string $to = '') => $prefix . '/admin' . $to;
@@ -26,29 +27,36 @@ session_start();
 
 $ip = $_SERVER['REMOTE_ADDR'] ?? '';
 $sub = substr($path, strlen('/admin')) ?: '';
-$page = fn (string $name, array $data = []) => view('admin/layout', $data + [
-    'page' => $name, 'config' => $config, 'url' => $url, 'csrf' => $_SESSION['csrf'] ?? '',
+$page = function (string $name, array $data = []) use ($config, $url, &$user, &$can): never {
+    view('admin/layout', $data + [
+    'page' => $name, 'config' => $config, 'url' => $url, 'user' => $user, 'can' => $can, 'csrf' => $_SESSION['csrf'] ?? '',
     'flash' => (function () {
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
 
         return $flash;
     })(),
-]);
+    ]);
+};
 $flash = function (string $message, bool $ok = true): void {
     $_SESSION['flash'] = [$message, $ok];
 };
 
 // Five wrong passwords from one address lock it out for 15 minutes.
 $failFile = __DIR__ . '/../data/login-' . hash('sha256', $ip);
-$password = function (string $given) use ($config, $failFile, $gateway, $ip): ?string {
+$password = function (string $given, string $hash) use ($config, $failFile, $gateway, $ip): ?string {
     $count = is_file($failFile) && filemtime($failFile) > time() - 900 ? (int) file_get_contents($failFile) : 0;
     if ($count >= 5) {
         return 'Too many attempts. Wait 15 minutes.';
     }
-    if (!hash_equals($config['dashboard_password'], $given)) {
+    // An empty hash means the owner, whose password is in config.php.
+    $ok = $hash === '' ? hash_equals($config['dashboard_password'], $given) : password_verify($given, $hash);
+    if (!$ok) {
         file_put_contents($failFile, (string) ($count + 1), LOCK_EX);
         $gateway->audit('password.failed', '', $ip);
+        if ($count + 1 === 5) {
+            UpiGateway\Notifier::queue($gateway, 'security', 'Sign-in locked after 5 wrong passwords', "IP address: {$ip}");
+        }
 
         return 'Wrong password.';
     }
@@ -57,17 +65,32 @@ $password = function (string $given) use ($config, $failFile, $gateway, $ip): ?s
     return null;
 };
 
-// Changing the password in config.php signs everyone out.
-$stamp = hash_hmac('sha256', $config['dashboard_password'], $config['webhook_secret']);
-$signedIn = hash_equals($stamp, $_SESSION['auth'] ?? '') && ($_SESSION['seen'] ?? 0) > time() - 7200;
+// Changing a password signs that account out everywhere.
+$stampFor = fn (string $hash) => hash_hmac('sha256', $hash === '' ? $config['dashboard_password'] : $hash, $config['webhook_secret']);
+$owner = ['id' => 0, 'name' => 'Owner', 'email' => '', 'role' => 'owner', 'password_hash' => ''];
 
-if (!$signedIn) {
+$user = null;
+if (isset($_SESSION['uid']) && ($_SESSION['seen'] ?? 0) > time() - 7200) {
+    $found = $_SESSION['uid'] === 0 ? $owner : $gateway->one('SELECT * FROM users WHERE id = ? AND active = 1', [$_SESSION['uid']]);
+    if ($found && hash_equals($stampFor($found['password_hash']), $_SESSION['auth'] ?? '')) {
+        $user = $found;
+    }
+}
+
+if (!$user) {
     $error = '';
     if ($method === 'POST' && $sub === '/login') {
-        $error = $password((string) ($_POST['password'] ?? ''));
+        $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+        // A blank email is the owner.
+        $found = $email === '' || $email === 'owner' ? $owner : $gateway->one('SELECT * FROM users WHERE email = ? AND active = 1', [$email]);
+        // Check something even for unknown emails, so timing does not reveal who exists.
+        $error = $password((string) ($_POST['password'] ?? ''), $found ? $found['password_hash'] : password_hash(random_bytes(8), PASSWORD_DEFAULT));
+        $error = $error === 'Wrong password.' || (!$found && $error === null) ? 'Wrong email or password.' : $error;
         if ($error === null) {
             session_regenerate_id(true);
-            $_SESSION = ['auth' => $stamp, 'seen' => time(), 'csrf' => bin2hex(random_bytes(24))];
+            $_SESSION = ['uid' => (int) $found['id'], 'auth' => $stampFor($found['password_hash']), 'seen' => time(), 'csrf' => bin2hex(random_bytes(24))];
+            $gateway->actor = $found['name'];
+            $gateway->run('UPDATE users SET login_at = ? WHERE id = ?', [time(), $found['id']]);
             $gateway->audit('login', '', $ip);
             $go('');
         }
@@ -75,6 +98,28 @@ if (!$signedIn) {
     http_response_code($error ? 401 : 200);
     view('admin/login', ['config' => $config, 'url' => $url, 'error' => $error]);
 }
+$gateway->actor = $user['name'];
+$can = fn (string $permission) => Access::can($user['role'], $permission);
+$need = function (string $permission) use ($can): void {
+    if (!$can($permission)) {
+        reply(403, ['error' => 'Your role does not allow this.']);
+    }
+};
+
+// Every route needs a permission. Anything not listed here is owner only.
+$route = match (true) {
+    $sub === '' || $sub === '/payments' || preg_match('~^/payments/[a-f0-9]{32}$~', $sub) === 1 => 'view',
+    str_starts_with($sub, '/verification') => $sub === '/verification/connection' ? 'developers' : 'view',
+    $sub === '/payments.csv' => 'payments.export',
+    $sub === '/payments/new' || str_ends_with($sub, '/cancel') && str_starts_with($sub, '/payments/') => 'payments.manage',
+    str_ends_with($sub, '/webhook') => 'webhooks.resend',
+    str_ends_with($sub, '/paid') => 'payments.approve',
+    str_starts_with($sub, '/services') => 'services',
+    str_starts_with($sub, '/developers') => 'developers',
+    $sub === '/logout' || $sub === '/account' => 'view',
+    default => 'settings',
+};
+$need($route);
 $_SESSION['seen'] = time();
 
 if ($method === 'POST') {
@@ -107,7 +152,7 @@ if ($method === 'POST') {
             $flash($ok ? 'Payment cancelled.' : 'Only a pending payment can be cancelled.', $ok);
         } elseif ($m[2] === 'paid') {
             // Marking money as received needs the password again.
-            if ($error = $password($post('password'))) {
+            if ($error = $password($post('password'), $user['password_hash'])) {
                 $flash($error, false);
                 $go('/payments/' . $m[1]);
             }
@@ -204,19 +249,25 @@ if ($method === 'POST') {
         $sensitive = false;
         foreach (Settings::FIELDS as $name => [, , , $needsPassword]) {
             $value = $post($name);
-            $secret = $name === 'gmail_app_password';
+            $secret = in_array($name, Settings::SECRETS, true);
             // A blank field keeps what is there.
-            if ($value === '' || (!$secret && $value === (string) $config[$name])) {
+            $clear = $value === '' && in_array($name, Settings::CLEARABLE, true) && (string) $config[$name] !== '';
+            if (!$clear && ($value === '' || (!$secret && $value === (string) $config[$name]))) {
                 continue;
             }
-            if ($error = Settings::check($name, $value)) {
+            if (!$clear && ($error = Settings::check($name, $value))) {
                 $errors[] = $error;
                 continue;
             }
             $changes[$name] = $secret ? Settings::encrypt($value, $file) : $value;
             $sensitive = $sensitive || $needsPassword;
         }
-        if (!$errors && $sensitive && ($error = $password($post('password')))) {
+        $events = implode(',', array_intersect(array_keys(UpiGateway\Notifier::EVENTS), (array) ($_POST['events'] ?? [])));
+        if ($events !== $config['notify_events']) {
+            $changes['notify_events'] = $events;
+            $sensitive = true;
+        }
+        if (!$errors && $sensitive && ($error = $password($post('password'), $user['password_hash']))) {
             $errors[] = $error === 'Wrong password.' ? 'Enter your password to change payment, mailbox or verification settings.' : $error;
         }
         if ($errors) {
@@ -227,10 +278,91 @@ if ($method === 'POST') {
             }
             if ($changes) {
                 $gateway->audit('settings.changed', implode(', ', array_keys($changes)), $ip);
+                // Queued with the old settings, so the previous address hears about it too.
+                UpiGateway\Notifier::queue($gateway, 'security', 'Gateway settings changed', 'Changed: ' . implode(', ', array_keys($changes)) . "\nBy: {$user['name']}");
+                UpiGateway\Notifier::flush($gateway);
             }
             $flash($changes ? 'Settings saved.' : 'Nothing changed.');
         }
         $go('/settings');
+    }
+
+    if ($sub === '/settings/test') {
+        $results = [];
+        $ok = true;
+        foreach (['email' => $config['notify_email'], 'webhook' => $config['owner_webhook_url']] as $channel => $target) {
+            if ($target === '') {
+                continue;
+            }
+            try {
+                UpiGateway\Notifier::deliver($gateway, $channel, 'test', 'Test notification', 'Notifications from your gateway work.');
+                $results[] = "{$channel}: sent.";
+            } catch (RuntimeException $e) {
+                $ok = false;
+                $results[] = "{$channel}: {$e->getMessage()}.";
+            }
+        }
+        $flash($results ? implode(' ', $results) : 'Save an owner email or webhook URL first.', $ok && (bool) $results);
+        $go('/settings');
+    }
+
+    // Users. Only the owner gets here.
+    if ($sub === '/users/save') {
+        $name = $post('name');
+        $email = strtolower($post('email'));
+        $role = $post('role');
+        $new = (string) ($_POST['new_password'] ?? '');
+        if ($error = $password($post('password'), $user['password_hash'])) {
+            $flash($error, false);
+        } elseif ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || !isset(Access::ROLES[$role]) || strlen($new) < 12) {
+            $flash('Enter a name, a valid email, a role and a password of 12 or more characters.', false);
+        } elseif ($gateway->one('SELECT id FROM users WHERE email = ?', [$email])) {
+            $flash('That email already has an account.', false);
+        } else {
+            $gateway->run('INSERT INTO users (name, email, password_hash, role, active, created_at) VALUES (?, ?, ?, ?, 1, ?)', [substr($name, 0, 100), $email, password_hash($new, PASSWORD_DEFAULT), $role, time()]);
+            $gateway->audit('user.created', "{$email} ({$role})", $ip);
+            UpiGateway\Notifier::queue($gateway, 'security', 'A user was added', "{$email} as {$role}");
+            $flash('User added. Share the password with them safely.');
+        }
+        $go('/users');
+    }
+
+    if (preg_match('~^/users/(\d+)/(role|toggle|reset|delete)$~', $sub, $m) && ($target = $gateway->one('SELECT * FROM users WHERE id = ?', [$m[1]]))) {
+        $new = (string) ($_POST['new_password'] ?? '');
+        if ($error = $password($post('password'), $user['password_hash'])) {
+            $flash($error, false);
+        } elseif ($m[2] === 'role' && !isset(Access::ROLES[$post('role')])) {
+            $flash('Choose a role.', false);
+        } elseif ($m[2] === 'reset' && strlen($new) < 12) {
+            $flash('The new password needs 12 or more characters.', false);
+        } else {
+            match ($m[2]) {
+                'role' => $gateway->run('UPDATE users SET role = ? WHERE id = ?', [$post('role'), $m[1]]),
+                'toggle' => $gateway->run('UPDATE users SET active = 1 - active WHERE id = ?', [$m[1]]),
+                'reset' => $gateway->run('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $m[1]]),
+                'delete' => $gateway->run('DELETE FROM users WHERE id = ?', [$m[1]]),
+            };
+            $gateway->audit('user.' . $m[2], $target['email'], $ip);
+            UpiGateway\Notifier::queue($gateway, 'security', 'A user was changed', "{$target['email']}: {$m[2]}");
+            $flash('Saved.');
+        }
+        $go('/users');
+    }
+
+    if ($sub === '/account' && $user['id']) {
+        $new = (string) ($_POST['new_password'] ?? '');
+        if ($error = $password($post('password'), $user['password_hash'])) {
+            $flash($error, false);
+        } elseif (strlen($new) < 12) {
+            $flash('The new password needs 12 or more characters.', false);
+        } else {
+            $hash = password_hash($new, PASSWORD_DEFAULT);
+            $gateway->run('UPDATE users SET password_hash = ? WHERE id = ?', [$hash, $user['id']]);
+            $_SESSION['auth'] = $stampFor($hash);
+            $gateway->audit('password.changed', '', $ip);
+            $flash('Password changed.');
+        }
+        $go('/account');
     }
 
     reply(404, ['error' => 'Not found']);
@@ -328,7 +460,15 @@ if ($sub === '/developers') {
 }
 
 if ($sub === '/settings') {
-    $page('settings');
+    $page('settings', ['notices' => $gateway->all('SELECT * FROM notifications ORDER BY id DESC LIMIT 15')]);
+}
+
+if ($sub === '/users') {
+    $page('users', ['users' => $gateway->all('SELECT * FROM users ORDER BY id')]);
+}
+
+if ($sub === '/account') {
+    $page('account');
 }
 
 if ($sub === '/activity') {

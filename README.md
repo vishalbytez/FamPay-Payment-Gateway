@@ -12,6 +12,8 @@ Plain PHP, no Composer, no framework. Using Paymenter? See [paymenter/](paymente
 - **Verification tools:** alert log, email tester, mailbox connection test, worker status
 - **Services:** a shareable payment page for each product
 - **Developers:** REST API, multiple API keys, signed webhooks with delivery log and resend
+- **Owner notifications** by email, Discord, Slack or your own webhook
+- **Users and roles:** owner, staff and developer
 - **Settings and activity log** in the browser
 
 ## Screenshots
@@ -28,7 +30,8 @@ More in the [admin guide](docs/admin-guide.md).
 | :--- | :--- |
 | [Installation](docs/installation.md) | Server, Docker, cron, first payment |
 | [Configuration](docs/configuration.md) | Every setting |
-| [Admin guide](docs/admin-guide.md) | Each panel page, with screenshots |
+| [Admin guide](docs/admin-guide.md) | Each panel page and user roles, with screenshots |
+| [Notifications](docs/notifications.md) | Email and webhook alerts for the owner |
 | [API reference](docs/api.md) | Endpoints, errors, examples |
 | [Webhooks](docs/webhooks.md) | Events, signatures, retries |
 | [Verification](docs/verification.md) | How a payment is confirmed |

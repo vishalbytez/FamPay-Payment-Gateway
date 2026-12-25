@@ -83,4 +83,21 @@ $file = ['webhook_secret' => 'abc'];
 $check('stored secrets decrypt', UpiGateway\Settings::decrypt(UpiGateway\Settings::encrypt('pw 1', $file), $file) === 'pw 1');
 $check('bad settings are refused', UpiGateway\Settings::check('upi_id', 'not an id') !== null && UpiGateway\Settings::check('imap_host', 'a/b') !== null);
 
+// Roles and notifications
+$check('owner can do everything', UpiGateway\Access::can('owner', 'settings') && UpiGateway\Access::can('owner', 'payments.approve'));
+foreach (['staff', 'developer'] as $role) {
+    foreach (['settings', 'users', 'activity', 'payments.approve'] as $permission) {
+        $check("{$role} cannot use {$permission}", !UpiGateway\Access::can($role, $permission));
+    }
+}
+$check('staff has no API keys, developer has', !UpiGateway\Access::can('staff', 'developers') && UpiGateway\Access::can('developer', 'developers'));
+$check('unknown permission is refused', !UpiGateway\Access::can('owner', 'nope'));
+$notify = new UpiGateway\Gateway($o + ['notify_events' => 'payment.paid,alert.refused', 'notify_email' => 'owner@example.test', 'owner_webhook_url' => '']);
+$n = $notify->create(['amount' => 20, 'reference' => 'N']);
+$notify->markPaid($n['token'], 'NOTIFY123');
+$check('a payment queues an owner email', count($notify->all("SELECT id FROM notifications WHERE event = 'payment.paid'")) === 1);
+$notify->logAlert('a', 'refused', 'test one');
+$notify->logAlert('b', 'refused', 'test two');
+$check('refused alerts are not spammed', count($notify->all("SELECT id FROM notifications WHERE event = 'alert.refused'")) === 1);
+
 exit($failed ? 1 : 0);

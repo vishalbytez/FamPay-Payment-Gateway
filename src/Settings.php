@@ -25,15 +25,30 @@ class Settings
         'dkim_domain'        => ['Verification', 'DKIM domain', 'Blank means the sender domain.', true],
         'auth_server'        => ['Verification', 'Authentication server', 'Name at the start of Authentication-Results.', true],
         'amount_pattern'     => ['Verification', 'Amount pattern', 'Regular expression. Group 1 is the amount.', true],
+        'notify_email'       => ['Notifications', 'Owner email', 'Gets an email for the events ticked below. Blank turns email off.', true],
+        'owner_webhook_url'  => ['Notifications', 'Owner webhook URL', 'Discord, Slack or your own https address. Blank turns it off.', true],
+        'smtp_host'          => ['Notifications', 'SMTP host', 'Blank uses Gmail with the alert mailbox.', true],
+        'smtp_port'          => ['Notifications', 'SMTP port', '465 or 587.', true],
+        'smtp_user'          => ['Notifications', 'SMTP user', '', true],
+        'smtp_password'      => ['Notifications', 'SMTP password', 'Stored encrypted. Leave blank to keep the current one.', true],
+        'smtp_from'          => ['Notifications', 'From address', 'Blank uses the SMTP user.', true],
     ];
+
+    public const SECRETS = ['gmail_app_password', 'smtp_password'];
+
+    /** These can be emptied from the panel. */
+    public const CLEARABLE = ['notify_email', 'owner_webhook_url', 'smtp_host', 'smtp_user', 'smtp_from'];
 
     /** config.php values with the saved ones on top, and blanks filled in. */
     public static function resolve(array $file, Gateway $gateway): array
     {
         $c = $file;
         foreach ($gateway->all('SELECT name, value FROM settings') as $row) {
-            if (isset(self::FIELDS[$row['name']]) && $row['value'] !== '') {
-                $c[$row['name']] = $row['name'] === 'gmail_app_password' ? self::decrypt($row['value'], $file) : $row['value'];
+            $name = $row['name'];
+            if ($name === 'notify_events') {
+                $c[$name] = $row['value'];
+            } elseif (isset(self::FIELDS[$name]) && ($row['value'] !== '' || in_array($name, self::CLEARABLE, true))) {
+                $c[$name] = in_array($name, self::SECRETS, true) ? self::decrypt($row['value'], $file) : $row['value'];
             }
         }
 
@@ -54,12 +69,13 @@ class Settings
         $ok = match ($name) {
             'upi_id' => (bool) preg_match('/^[\w.-]{2,}@[a-z]{2,}$/i', $value),
             'logo_url' => (bool) preg_match('~^https://\S+$~', $value),
+            'owner_webhook_url' => (bool) preg_match('~^https://\S+$|^http://(127\.0\.0\.1|localhost)[:/]~', $value),
             'accent_color' => (bool) preg_match('/^#[0-9a-f]{6}$/i', $value),
             'timezone' => in_array($value, timezone_identifiers_list(), true),
             'session_minutes' => ctype_digit($value) && $value >= 1 && $value <= 30,
-            'imap_port' => ctype_digit($value) && $value > 0 && $value < 65536,
-            'imap_host', 'auth_server', 'dkim_domain' => (bool) preg_match('/^[a-z0-9.-]+$/i', $value),
-            'notify_gmail', 'alert_sender', 'alert_recipient' => (bool) filter_var($value, FILTER_VALIDATE_EMAIL),
+            'imap_port', 'smtp_port' => ctype_digit($value) && $value > 0 && $value < 65536,
+            'imap_host', 'smtp_host', 'auth_server', 'dkim_domain' => (bool) preg_match('/^[a-z0-9.-]+$/i', $value),
+            'notify_gmail', 'alert_sender', 'alert_recipient', 'notify_email', 'smtp_from' => (bool) filter_var($value, FILTER_VALIDATE_EMAIL),
             'amount_pattern' => @preg_match('~' . str_replace('~', '\~', $value) . '~u', '') !== false,
             default => strlen($value) <= 200,
         };

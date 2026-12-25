@@ -4,7 +4,7 @@ Open `/admin`. All screenshots use demo data.
 
 ## Sign in
 
-One password, `dashboard_password`. Five wrong tries from one address lock it for 15 minutes. Sessions end after two idle hours.
+The owner leaves the email blank and uses `dashboard_password`. Staff and developers use their email and password. Five wrong tries from one address lock it for 15 minutes. Sessions end after two idle hours.
 
 ![Sign in](screenshots/login.png)
 
@@ -62,8 +62,32 @@ Branding, payment, mailbox and verification settings. A blank field keeps its va
 
 ![Settings](screenshots/settings.png)
 
+## Users and roles
+
+The owner adds users under **Users** and can change a role, set a new password, turn an account off or delete it. Users change their own password under **My account**.
+
+| Can | Owner | Staff | Developer |
+| :--- | :---: | :---: | :---: |
+| See home, payments, verification | yes | yes | yes |
+| Create and cancel payment links, export CSV | yes | yes | |
+| Manage services | yes | yes | |
+| Resend webhooks | yes | yes | yes |
+| API keys, webhook test, mailbox test | yes | | yes |
+| Mark as paid | yes | | |
+| Settings, users, activity log | yes | | |
+
+![Users](screenshots/users.png)
+
+What staff see:
+
+![Staff view](screenshots/staff-view.png)
+
+## Owner notifications
+
+See [notifications](notifications.md).
+
 ## Activity
 
-Sign-ins, failed passwords and every admin change, with IP address.
+Sign-ins, failed passwords and every admin change, with user and IP address.
 
 ![Activity](screenshots/activity.png)
