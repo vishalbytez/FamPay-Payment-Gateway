@@ -1,0 +1,23 @@
+services:
+  web:
+    build: .
+    image: fampay-upi-gateway
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./config.php:/var/www/app/config.php:ro
+      - data:/var/www/app/data
+    restart: unless-stopped
+
+  worker:
+    image: fampay-upi-gateway
+    depends_on: [web]
+    user: www-data
+    command: sh -c "while true; do php bin/worker.php; sleep 60; done"
+    volumes:
+      - ./config.php:/var/www/app/config.php:ro
+      - data:/var/www/app/data
+    restart: unless-stopped
+
+volumes:
+  data:

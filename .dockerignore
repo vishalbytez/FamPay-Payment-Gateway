@@ -1,0 +1,5 @@
+.git
+config.php
+data/*
+!data/.gitignore
+docs

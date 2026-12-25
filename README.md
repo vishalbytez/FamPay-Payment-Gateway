@@ -4,6 +4,16 @@ An open-source, self-hosted UPI gateway with no per-transaction fee. Use it from
 
 Plain PHP, no Composer, no framework. Using Paymenter? See [paymenter/](paymenter/README.md).
 
+## Screenshots
+
+| Checkout | Dashboard |
+| :---: | :---: |
+| <img src="docs/screenshots/checkout.png" width="260" alt="Checkout page"> | <img src="docs/screenshots/dashboard.png" width="560" alt="Dashboard, light theme"> |
+
+<img src="docs/screenshots/dashboard-dark.png" width="830" alt="Dashboard, dark theme">
+
+Screenshots use demo data and a placeholder QR code.
+
 ## How it works
 
 1. Your server asks the gateway to create a payment.
@@ -18,7 +28,17 @@ Plain PHP, no Composer, no framework. Using Paymenter? See [paymenter/](paymente
 - HTTPS and cron.
 - A UPI account that emails a DKIM-signed alert for each payment (defaults are for FamPay), and an IMAP mailbox with an app password (defaults are for Gmail).
 
-## Install
+## Docker
+
+```sh
+cp config.example.php config.php   # set base_url to http://localhost:8080 for a local try
+sudo chgrp 33 config.php && chmod 640 config.php   # 33 is www-data inside the container
+docker compose up -d --build
+```
+
+This starts the web server on `127.0.0.1:8080` and the worker. In production, put an HTTPS reverse proxy in front.
+
+## Install without Docker
 
 ```sh
 git clone https://github.com/vishalbytez/FamPay-Payment-Gateway.git
@@ -123,6 +143,7 @@ src/         gateway, email checks, mailbox
 views/       checkout and dashboard pages
 bin/         cron worker
 data/        SQLite database
+docs/        screenshots
 paymenter/   Paymenter extension (uses the email checks in src/)
 tests/
 ```
