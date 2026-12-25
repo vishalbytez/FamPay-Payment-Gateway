@@ -34,6 +34,6 @@ Add to cron:
 
 Run `php artisan optimize:clear`, then enable **UPI Manual** under **Admin → Extensions → Gateways** and fill in the UPI ID, mailbox address and app password. Everything else has a default.
 
-The dashboard is at `/upi-manual/dashboard` for staff with the **View Invoices** permission.
+The extension has its own read-only dashboard (not the standalone admin panel) at `/upi-manual/dashboard` for staff with the **View Invoices** permission.
 
 To update, pull the repository and run `install.sh` again. How approval works: [logics.md](UpiManual/logics.md).

@@ -46,9 +46,117 @@ class Gateway
             updated_at BIGINT NOT NULL,
             expires_at BIGINT NOT NULL
         )");
+        $this->db->exec('CREATE TABLE IF NOT EXISTS settings (name VARCHAR(64) NOT NULL PRIMARY KEY, value TEXT NOT NULL)');
+        $this->db->exec("CREATE TABLE IF NOT EXISTS api_keys (id {$id}, name VARCHAR(100) NOT NULL, hash CHAR(64) NOT NULL UNIQUE, hint VARCHAR(12) NOT NULL, created_at BIGINT NOT NULL, used_at BIGINT NULL, revoked_at BIGINT NULL)");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS services (id {$id}, slug VARCHAR(60) NOT NULL UNIQUE, name VARCHAR(100) NOT NULL, description VARCHAR(500) NOT NULL DEFAULT '', price_paise BIGINT NOT NULL DEFAULT 0, active INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS alert_log (id {$id}, hash CHAR(40) NOT NULL UNIQUE, created_at BIGINT NOT NULL, result VARCHAR(10) NOT NULL, reason VARCHAR(255) NOT NULL DEFAULT '', paise BIGINT NULL, utr VARCHAR(50) NULL, reference VARCHAR(100) NULL)");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS webhook_log (id {$id}, payment_id BIGINT NOT NULL, created_at BIGINT NOT NULL, status_code INT NOT NULL, ok INT NOT NULL)");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS audit_log (id {$id}, created_at BIGINT NOT NULL, action VARCHAR(60) NOT NULL, detail VARCHAR(255) NOT NULL DEFAULT '', ip VARCHAR(45) NOT NULL DEFAULT '')");
     }
 
-    private function run(string $sql, array $args = []): \PDOStatement
+    public function all(string $sql, array $args = []): array
+    {
+        return $this->run($sql, $args)->fetchAll();
+    }
+
+    public function one(string $sql, array $args = []): ?array
+    {
+        return $this->run($sql, $args)->fetch() ?: null;
+    }
+
+    public function setting(string $name): ?string
+    {
+        return $this->one('SELECT value FROM settings WHERE name = ?', [$name])['value'] ?? null;
+    }
+
+    public function setSetting(string $name, string $value): void
+    {
+        $this->db->beginTransaction();
+        $this->run('DELETE FROM settings WHERE name = ?', [$name]);
+        $this->run('INSERT INTO settings (name, value) VALUES (?, ?)', [$name, $value]);
+        $this->db->commit();
+    }
+
+    public function audit(string $action, string $detail = '', string $ip = ''): void
+    {
+        $this->run('INSERT INTO audit_log (created_at, action, detail, ip) VALUES (?, ?, ?, ?)', [time(), $action, substr($detail, 0, 255), substr($ip, 0, 45)]);
+    }
+
+    /** Record what happened to an alert email. The same email and outcome is stored once. */
+    public function logAlert(string $fingerprint, string $result, string $reason = '', ?int $paise = null, ?string $utr = null, ?string $reference = null): void
+    {
+        try {
+            $this->run(
+                'INSERT INTO alert_log (hash, created_at, result, reason, paise, utr, reference) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [sha1($fingerprint . "|{$result}|{$reason}"), time(), $result, substr($reason, 0, 255), $paise, $utr, $reference]
+            );
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '23000') {
+                throw $e;
+            }
+        }
+    }
+
+    public function createApiKey(string $name): string
+    {
+        $key = 'upi_' . bin2hex(random_bytes(24));
+        $this->run('INSERT INTO api_keys (name, hash, hint, created_at) VALUES (?, ?, ?, ?)', [substr($name, 0, 100), hash('sha256', $key), substr($key, -6), time()]);
+
+        return $key;
+    }
+
+    public function revokeApiKey(int $id): void
+    {
+        $this->run('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [time(), $id]);
+    }
+
+    /** The key from config.php, or a key made in the admin panel that is not revoked. */
+    public function validApiKey(string $key): bool
+    {
+        if ($key === '') {
+            return false;
+        }
+        if (hash_equals($this->config['api_key'], $key)) {
+            return true;
+        }
+        $row = $this->one('SELECT id FROM api_keys WHERE hash = ? AND revoked_at IS NULL', [hash('sha256', $key)]);
+        if ($row) {
+            $this->run('UPDATE api_keys SET used_at = ? WHERE id = ?', [time(), $row['id']]);
+        }
+
+        return (bool) $row;
+    }
+
+    /** Stop waiting for a payment. Its amount stays reserved until the grace period ends. */
+    public function cancel(string $token): bool
+    {
+        return (bool) $this->run("UPDATE payments SET status = 'cancelled', expires_at = ?, updated_at = ? WHERE token = ? AND status = 'pending'", [time(), time(), $token])->rowCount();
+    }
+
+    /** An admin confirms a payment by hand, for example when its alert never arrived. */
+    public function markPaid(string $token, string $utr): array|string
+    {
+        $utr = strtoupper(trim($utr));
+        if (!preg_match('/^[A-Z0-9]{6,50}$/', $utr)) {
+            return 'Enter the UTR: 6 to 50 letters and digits.';
+        }
+        try {
+            $done = $this->run(
+                "UPDATE payments SET status = 'paid', open_amount = NULL, utr = ?, webhook_due = CASE WHEN callback_url IS NULL OR callback_url = '' THEN NULL ELSE ? END, webhook_tries = 0, updated_at = ? WHERE token = ? AND status <> 'paid'",
+                [$utr, time(), time(), $token]
+            )->rowCount();
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '23000') {
+                throw $e;
+            }
+
+            return 'That UTR is already used by another payment.';
+        }
+
+        return $done ? $this->find($token) : 'That payment is already paid or does not exist.';
+    }
+
+    public function run(string $sql, array $args = []): \PDOStatement
     {
         $statement = $this->db->prepare($sql);
         $statement->execute($args);
@@ -115,6 +223,7 @@ class Gateway
     public function expire(): void
     {
         $this->run("UPDATE payments SET status = 'expired', open_amount = NULL, updated_at = ? WHERE status = 'pending' AND expires_at < ?", [time(), time() - 300]);
+        $this->run("UPDATE payments SET open_amount = NULL WHERE status = 'cancelled' AND open_amount IS NOT NULL AND expires_at < ?", [time() - 300]);
     }
 
     /** Apply a parsed alert. Returns the paid payment, or the reason it was not applied. */
@@ -163,29 +272,36 @@ class Gateway
     {
         $due = $this->run('SELECT * FROM payments WHERE webhook_due IS NOT NULL AND webhook_due <= ? LIMIT 20', [time()])->fetchAll();
         foreach ($due as $p) {
-            $body = json_encode(['event' => 'payment.paid', 'payment' => self::present($p)]);
-            $time = time();
-            $signature = hash_hmac('sha256', "{$time}.{$body}", $this->config['webhook_secret']);
-            $context = stream_context_create(['http' => [
-                'method' => 'POST',
-                'header' => "Content-Type: application/json\r\nX-Gateway-Timestamp: {$time}\r\nX-Gateway-Signature: {$signature}\r\n",
-                'content' => $body,
-                'timeout' => 10,
-                'follow_location' => 0,
-                'ignore_errors' => true,
-            ]]);
-            $headers = @get_headers($p['callback_url'], false, $context) ?: [];
-            $ok = (bool) preg_match('~^HTTP/\S+ 2\d\d~', $headers[0] ?? '');
+            $code = $this->post($p['callback_url'], ['event' => 'payment.paid', 'payment' => self::present($p)]);
+            $ok = $code >= 200 && $code < 300;
 
             $tries = $p['webhook_tries'] + 1;
             $next = $ok || $tries >= 10 ? null : time() + min(3600, 60 * 2 ** ($tries - 1));
             $this->run('UPDATE payments SET webhook_due = ?, webhook_tries = ? WHERE id = ?', [$next, $tries, $p['id']]);
+            $this->run('INSERT INTO webhook_log (payment_id, created_at, status_code, ok) VALUES (?, ?, ?, ?)', [$p['id'], time(), $code, (int) $ok]);
         }
     }
 
-    public function recent(int $limit = 500): array
+    /** Send one signed request. Returns the HTTP status, or 0 if nothing answered. Redirects are not followed. */
+    public function post(string $url, array $payload): int
     {
-        return $this->run('SELECT * FROM payments ORDER BY id DESC LIMIT ' . $limit)->fetchAll();
+        if (!preg_match('~^https?://~i', $url)) {
+            return 0;
+        }
+        $body = json_encode($payload);
+        $time = time();
+        $signature = hash_hmac('sha256', "{$time}.{$body}", $this->config['webhook_secret']);
+        $context = stream_context_create(['http' => [
+            'method' => 'POST',
+            'header' => "Content-Type: application/json\r\nX-Gateway-Timestamp: {$time}\r\nX-Gateway-Signature: {$signature}\r\n",
+            'content' => $body,
+            'timeout' => 10,
+            'follow_location' => 0,
+            'ignore_errors' => true,
+        ]]);
+        $headers = @get_headers($url, false, $context) ?: [];
+
+        return preg_match('~^HTTP/\S+ (\d{3})~', $headers[0] ?? '', $m) ? (int) $m[1] : 0;
     }
 
     public function paidSince(int $time): array

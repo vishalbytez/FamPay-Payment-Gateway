@@ -5,7 +5,7 @@ require __DIR__ . '/../src/load.php';
 
 $o = [
     'db_dsn' => 'sqlite::memory:', 'db_user' => '', 'db_password' => '', 'session_minutes' => 7,
-    'webhook_secret' => 'test', 'alert_sender' => 'no-reply@famapp.in', 'alert_recipient' => 'me@example.test',
+    'webhook_secret' => 'test', 'api_key' => 'main-key', 'alert_sender' => 'no-reply@famapp.in', 'alert_recipient' => 'me@example.test',
     'dkim_domain' => 'famapp.in', 'auth_server' => 'mx.google.com',
     'amount_pattern' => (require __DIR__ . '/../config.example.php')['amount_pattern'],
 ];
@@ -65,5 +65,22 @@ foreach ($refused as $name => $change) {
 }
 $check('accepts a genuine alert', $apply([]) && $gateway->find($first['token'])['status'] === 'paid');
 $check('refuses a reused UTR', !$apply(['amount' => '100.02']));
+
+// Admin features
+$x = $gateway->create(['amount' => 50, 'reference' => 'X']);
+$check('cancel stops a pending payment', $gateway->cancel($x['token']) && $gateway->find($x['token'])['status'] === 'cancelled');
+$check('cancel works only once', !$gateway->cancel($x['token']));
+$check('manual approval needs a UTR', is_string($gateway->markPaid($x['token'], '')));
+$check('manual approval refuses a used UTR', is_string($gateway->markPaid($x['token'], 'T1')));
+$check('manual approval marks it paid', is_array($gateway->markPaid($x['token'], 'MANUAL123')));
+$check('a paid payment cannot be approved again', is_string($gateway->markPaid($x['token'], 'MANUAL456')));
+$key = $gateway->createApiKey('test');
+$check('a new API key works', $gateway->validApiKey($key));
+$gateway->revokeApiKey(1);
+$check('a revoked key stops working', !$gateway->validApiKey($key));
+$check('alerts are logged once', count($gateway->all("SELECT id FROM alert_log WHERE result = 'paid'")) === 1);
+$file = ['webhook_secret' => 'abc'];
+$check('stored secrets decrypt', UpiGateway\Settings::decrypt(UpiGateway\Settings::encrypt('pw 1', $file), $file) === 'pw 1');
+$check('bad settings are refused', UpiGateway\Settings::check('upi_id', 'not an id') !== null && UpiGateway\Settings::check('imap_host', 'a/b') !== null);
 
 exit($failed ? 1 : 0);

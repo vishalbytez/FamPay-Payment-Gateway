@@ -5,23 +5,28 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 require __DIR__ . '/../src/load.php';
-$config = require __DIR__ . '/../src/config.php';
+$file = require __DIR__ . '/../src/config.php';
 
 $lock = fopen(__DIR__ . '/../data/worker.lock', 'c');
 if (!flock($lock, LOCK_EX | LOCK_NB)) {
     exit; // the previous run is still going
 }
 
+$config = UpiGateway\Settings::resolve($file, new UpiGateway\Gateway($file));
 $gateway = new UpiGateway\Gateway($config);
 $status = 0;
+$error = '';
 try {
     UpiGateway\Worker::readAlerts($gateway, new UpiGateway\ImapMailbox($config), function ($line) {
         echo date('c ') . $line . PHP_EOL;
     });
 } catch (RuntimeException $e) {
-    fwrite(STDERR, date('c ') . $e->getMessage() . PHP_EOL);
+    $error = $e->getMessage();
+    fwrite(STDERR, date('c ') . $error . PHP_EOL);
     $status = 1;
 }
 $gateway->expire();
 $gateway->sendWebhooks();
+$gateway->setSetting('worker_last_run', (string) time());
+$gateway->setSetting('worker_last_error', $error);
 exit($status);
